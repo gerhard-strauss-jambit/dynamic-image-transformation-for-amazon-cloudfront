@@ -83,4 +83,6 @@ export interface PathMapping {
   pathPattern: string;
   originId: string;
   policyId?: string;
+  /** Remove the matched pattern prefix from the request path before it is sent to the origin */
+  stripPathPattern?: boolean;
 }
