@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import sharp, { Sharp, Metadata, OutputInfo } from 'sharp';
+import sharp, { Sharp, OutputInfo } from 'sharp';
 import { ImageEdits } from '../interfaces';
 import { SharpUtils } from '../utils/sharp-utils';
 import { ImageFitTypes } from '../enums';
@@ -31,9 +31,8 @@ export class EditApplicator {
         await ContentModerationService.getInstance().execute(image, edits.contentModeration);
       }
 
-      // Resize runs first for efficiency, but is deferred to after the loop when extract or composite is present:
-      // extract coordinates and watermark offsets/ratios refer to source dimensions. Sharp keeps only the last
-      // resize(), so it is set once.
+      // Resize runs first for efficiency, but is deferred to after the loop when extract is present, because
+      // extract coordinates refer to source dimensions. Sharp keeps only the last resize(), so it is set once.
       await this.applyResize(image, edits);
 
       for (const [operation, value] of Object.entries(edits)) {
@@ -44,7 +43,7 @@ export class EditApplicator {
             case 'contentModeration':
               break;
             case 'composite':
-              await this.applyWatermark(image, value, primaryBytes);
+              // Applied after all geometry edits, see below.
               break;
             case 'sharpen':
               this.applySharpen(image, value)
@@ -67,7 +66,13 @@ export class EditApplicator {
       if (this.shouldDeferResizing(edits)) {
           image.resize(edits.resize);
       }
-      
+
+      // Watermark offsets and size ratios refer to the delivered image, so the watermark is measured
+      // and placed only after every edit that changes the image size has been queued.
+      if (edits.composite !== undefined) {
+        await this.applyWatermark(image, edits.composite, primaryBytes);
+      }
+
       await this.applyFormat(image, edits);
     } catch (error) {
       if (error instanceof ImageProcessingError) throw error;
@@ -145,14 +150,18 @@ export class EditApplicator {
   private static async applyWatermark(image: Sharp, edit: Record<string, any>, primaryBytes: number) {
     try {
       const { source, offSetArray } = edit;
-      const [top, left, alpha, wRatio, hRatio] = offSetArray;
-      const metadata = await image.metadata();
-      
-      console.debug('Watermark params:', { source, offSetArray, baseImageSize: { width: metadata.width, height: metadata.height } });
-      
-      const overlayBuffer = await this.getOverlayImage(source, wRatio, hRatio, alpha, metadata, primaryBytes);
-      const leftPos = this.calcOverlaySizeOption(left || 0, metadata.width, overlayBuffer.info.width);
-      const topPos = this.calcOverlaySizeOption(top || 0, metadata.height, overlayBuffer.info.height);
+      // Same order as the policy schema and the admin UI: [xOffset, yOffset, alpha, widthRatio, heightRatio].
+      const [left, top, alpha, wRatio, hRatio] = offSetArray;
+      // metadata() always reports the input size, so render the queued pipeline to get the output size.
+      const { info } = await image.clone().raw().toBuffer({ resolveWithObject: true });
+      const baseWidth = info.width;
+      const baseHeight = info.pageHeight ?? info.height; // animated: one frame, not the whole strip
+
+      console.debug('Watermark params:', { source, offSetArray, baseImageSize: { width: baseWidth, height: baseHeight } });
+
+      const overlayBuffer = await this.getOverlayImage(source, wRatio, hRatio, alpha, baseWidth, baseHeight, primaryBytes);
+      const leftPos = this.calcOverlaySizeOption(left || 0, baseWidth, overlayBuffer.info.width);
+      const topPos = this.calcOverlaySizeOption(top || 0, baseHeight, overlayBuffer.info.height);
       
       console.debug('Watermark position:', { left: leftPos, top: topPos, overlaySize: { width: overlayBuffer.info.width, height: overlayBuffer.info.height } });
       image.composite([{ input: overlayBuffer.data, left: leftPos, top: topPos }]);
@@ -162,7 +171,7 @@ export class EditApplicator {
     }
   }
 
-  private static async getOverlayImage(source: string, wRatio: number, hRatio: number, alpha: number, baseMetadata: Metadata, primaryBytes: number): Promise<{ data: Buffer; info: OutputInfo }> {
+  private static async getOverlayImage(source: string, wRatio: number, hRatio: number, alpha: number, baseWidth: number, baseHeight: number, primaryBytes: number): Promise<{ data: Buffer; info: OutputInfo }> {
     const normalizedSource = this.normalizeSource(source);
     const url = new URL(normalizedSource);
     const targetOrigin = url.host;
@@ -191,8 +200,8 @@ export class EditApplicator {
     let overlayImage = sharp(buffer);
     
     if (wRatio || hRatio) {
-      const width = wRatio ? Math.round((baseMetadata.width * wRatio)) : undefined;
-      const height = hRatio ? Math.round((baseMetadata.height * hRatio)) : undefined;
+      const width = wRatio ? Math.round(baseWidth * wRatio) : undefined;
+      const height = hRatio ? Math.round(baseHeight * hRatio) : undefined;
       overlayImage = overlayImage.resize(width, height, { fit: 'fill' });
     }
     

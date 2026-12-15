@@ -349,6 +349,9 @@ describe('EditApplicator', () => {
     const imageWithComposite = () => {
       const image = createMockSharp();
       image.composite = jest.fn().mockReturnThis();
+      image.clone = jest.fn(() => ({
+        raw: () => ({ toBuffer: async () => ({ data: Buffer.alloc(0), info: { width: 800, height: 600 } }) }),
+      }));
       return image;
     };
 
@@ -391,6 +394,74 @@ describe('EditApplicator', () => {
       await EditApplicator.applyEdits(imageWithComposite(), watermark(), mockOriginFetcher as any);
 
       expect(mockOriginFetcher.fetchImage).toHaveBeenCalledWith(OVERLAY_URL, undefined, undefined, ORIGIN_BODY_LIMIT_BYTES);
+    });
+  });
+
+  // Runs the real Sharp pipeline and finds the red overlay in the rendered output.
+  describe('watermark placement', () => {
+    let redOverlay: Buffer;
+
+    beforeAll(async () => {
+      redOverlay = await sharp({ create: { width: 50, height: 50, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 1 } } }).png().toBuffer();
+    });
+
+    beforeEach(() => {
+      jest.spyOn(CacheRegistry, 'getInstance').mockReturnValue({
+        getOriginCache: () => ({ getContents: jest.fn().mockResolvedValue([{ originDomain: 'overlay.example.com' }]) }),
+      } as any);
+      mockOriginFetcher.fetchImage.mockResolvedValue({ buffer: redOverlay, metadata: { size: redOverlay.length, format: 'png' } });
+      // Pass the real allow-list check through to Sharp for generic edits such as extract.
+      (SharpUtils.isAllowedTransformation as jest.Mock).mockImplementation((op: string) => op === 'extract');
+    });
+
+    const render = async (width: number, height: number, edits: Record<string, unknown>) => {
+      const source = await sharp({ create: { width, height, channels: 3, background: { r: 240, g: 240, b: 240 } } }).png().toBuffer();
+      const image = sharp(source);
+      await EditApplicator.applyEdits(image, { toFormat: 'png', ...edits } as ImageEdits, mockOriginFetcher as any);
+      const { data, info } = await sharp(await image.toBuffer()).raw().toBuffer({ resolveWithObject: true });
+      let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+          const i = (y * info.width + x) * info.channels;
+          if (data[i] > 200 && data[i + 1] < 60 && data[i + 2] < 60) {
+            minX = Math.min(minX, x); minY = Math.min(minY, y);
+            maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+          }
+        }
+      }
+      return { width: info.width, height: info.height, x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+    };
+
+    const watermark = (offSetArray: unknown[]) => ({ composite: { source: 'overlay.example.com/logo.png', offSetArray } });
+
+    it('reads the first offset as x (left) and the second as y (top)', async () => {
+      const out = await render(1000, 500, watermark([100, 20, 0, 0.05, null]));
+
+      expect(out).toMatchObject({ x: 100, y: 20, w: 50 });
+    });
+
+    it('measures percentage offsets and size ratios against the resized output', async () => {
+      const out = await render(3000, 2000, { ...watermark(['10p', '20p', 0, 0.01, 0.01]), resize: { width: 980, fit: 'cover' } });
+
+      expect(out).toMatchObject({ width: 980, height: 653, x: 98, y: 130, w: 10, h: 7 });
+    });
+
+    it('places negative offsets from the bottom-right edge of the resized output', async () => {
+      const out = await render(3000, 2000, { ...watermark([-10, -10, 0, 0.02, 0.02]), resize: { width: 980 } });
+
+      expect(out).toMatchObject({ width: 980, height: 653, w: 20, h: 13 });
+      expect(out.x + out.w).toBe(980 - 10);
+      expect(out.y + out.h).toBe(653 - 10);
+    });
+
+    it('measures against the cropped and resized output when extract is present', async () => {
+      const out = await render(2000, 2000, {
+        ...watermark(['50p', '50p', 0, 0.1, 0.1]),
+        extract: { left: 0, top: 0, width: 1000, height: 500 },
+        resize: { width: 400 },
+      });
+
+      expect(out).toMatchObject({ width: 400, height: 200, x: 200, y: 100, w: 40, h: 20 });
     });
   });
 });
