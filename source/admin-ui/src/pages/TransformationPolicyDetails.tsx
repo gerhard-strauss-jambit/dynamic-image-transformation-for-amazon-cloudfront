@@ -20,6 +20,8 @@ import { ROUTES } from '../constants/routes';
 import { TransformationPolicyHelpPanel } from '../components/help/TransformationPolicyHelpPanel';
 import { FlashMessages } from '../components/common/FlashMessages';
 import { PageLayout } from '../components/layout/PageLayout';
+import { PolicyPathParameters } from '../components/transformationPolicy/PolicyPathParameters';
+import { subtractValues } from '../utils/transformationValidation';
 
 const TransformationPolicyDetails: React.FC = () => {
   const navigate = useNavigate();
@@ -127,10 +129,12 @@ const TransformationPolicyDetails: React.FC = () => {
         const { width, height, fit } = transformation.value;
         baseValue = `${width || 'auto'} × ${height || 'auto'} (${fit})`;
         break;
-      case 'extract':
-        const [left, top, w, h] = transformation.value;
-        baseValue = `Position: ${left},${top} Size: ${w}×${h}`;
+      case 'extract': {
+        // Stored as [left, top, right, bottom]
+        const [left, top, right, bottom] = transformation.value;
+        baseValue = `Position: ${left},${top} Size: ${subtractValues(right, left)}×${subtractValues(bottom, top)}`;
         break;
+      }
       case 'convolve':
         baseValue = `${transformation.value.width}×${transformation.value.height} kernel`;
         break;
@@ -300,6 +304,8 @@ const TransformationPolicyDetails: React.FC = () => {
               )) || []}
             </SpaceBetween>
           </Container>
+
+          <PolicyPathParameters policyId={policy.policyId} policyJSON={policy.policyJSON} />
 
           <Container header={<Header variant="h2">Metadata</Header>}>
             <KeyValuePairs

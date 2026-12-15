@@ -13,6 +13,11 @@ describe('MappingResolver', () => {
     mockPathCache = {
       findBestMatch: jest.fn()
     };
+    // The resolver uses findBestMatchWithParameters; derive it from the findBestMatch stub.
+    mockPathCache.findBestMatchWithParameters = jest.fn(async (path: string) => {
+      const mapping = await mockPathCache.findBestMatch(path);
+      return mapping ? { mapping, pathParameters: {} } : null;
+    });
     mockHeaderCache = {
       findBestMatch: jest.fn()
     };

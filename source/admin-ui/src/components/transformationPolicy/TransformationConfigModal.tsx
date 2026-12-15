@@ -12,11 +12,18 @@ import {
   ColumnLayout,
   RadioGroup,
   Toggle,
-  SegmentedControl
+  SegmentedControl,
+  Textarea
 } from '@cloudscape-design/components';
 import { TransformationOption } from '../../types/interfaces';
 import { Transformation } from '@data-models';
-import { validateTransformationValue, getValidationConstraints } from '../../utils/transformationValidation';
+import {
+  validateTransformationValue,
+  getValidationConstraints,
+  parseNumberOrExpression,
+  subtractValues,
+  addValues
+} from '../../utils/transformationValidation';
 import { transformationSchemas } from '@data-models';
 
 // CSS to hide number input spinners
@@ -51,6 +58,9 @@ export const TransformationConfigModal: React.FC<TransformationConfigModalProps>
   const [config, setConfig] = useState<any>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [condition, setCondition] = useState<{field: string, value: string | number | (string | number)[]} | null>(null);
+  // Raw JSON editing of the value, e.g. to use path parameter expressions in any transformation
+  const [jsonMode, setJsonMode] = useState(false);
+  const [jsonValue, setJsonValue] = useState('');
 
   const parsePosition = (value: string): string | number => {
     if (!value?.trim()) return value;
@@ -73,7 +83,16 @@ export const TransformationConfigModal: React.FC<TransformationConfigModalProps>
         setCondition(null);
       }
       
+      setJsonMode(false);
+      setJsonValue(JSON.stringify(value, null, 2));
+
       switch (editingTransformation.transformation) {
+        case 'extract': {
+          // Stored as [left, top, right, bottom]; edited as left, top, width, height
+          const [left, top, right, bottom] = value;
+          setConfig({ left, top, width: subtractValues(right, left), height: subtractValues(bottom, top) });
+          break;
+        }
         case 'quality':
         case 'blur':
         case 'rotate':
@@ -241,7 +260,17 @@ export const TransformationConfigModal: React.FC<TransformationConfigModalProps>
       }
     }
     
-    const finalValue = getConfigValue();
+    let finalValue: any;
+    if (jsonMode) {
+      try {
+        finalValue = JSON.parse(jsonValue);
+      } catch {
+        setErrors({ general: 'The value is not valid JSON' });
+        return;
+      }
+    } else {
+      finalValue = getConfigValue();
+    }
     const result = validateTransformationValue(transformation.id, finalValue);
     
     if (!result.success) {
@@ -259,6 +288,8 @@ export const TransformationConfigModal: React.FC<TransformationConfigModalProps>
     setConfig({});
     setErrors({});
     setCondition(null);
+    setJsonMode(false);
+    setJsonValue('');
   };
 
   const getConfigValue = () => {
@@ -283,13 +314,12 @@ export const TransformationConfigModal: React.FC<TransformationConfigModalProps>
           height: 3,
           kernel: config.kernel || [-1, -1, -1, -1, 8, -1, -1, -1, -1] // Edge detection kernel
         };
-      case 'extract':
-        return [
-          config.left || 0,
-          config.top || 0,
-          config.width || 100,
-          config.height || 100
-        ];
+      case 'extract': {
+        // The image service reads extract as [left, top, right, bottom]
+        const left = config.left ?? 0;
+        const top = config.top ?? 0;
+        return [left, top, addValues(left, config.width ?? 100), addValues(top, config.height ?? 100)];
+      }
       case 'tint':
         return config.tint || '';
       case 'flatten':
@@ -413,10 +443,9 @@ export const TransformationConfigModal: React.FC<TransformationConfigModalProps>
                 errorText={errors.width}
               >
                 <Input
-                  type="number"
-                  value={config.width || ''}
+                  value={config.width?.toString() ?? ''}
                   onChange={({ detail }) => {
-                    const value = parseInt(detail.value) || undefined;
+                    const value = parseNumberOrExpression(detail.value);
                     setConfig({ ...config, width: value });
                     validateField('width', value);
                   }}
@@ -430,10 +459,9 @@ export const TransformationConfigModal: React.FC<TransformationConfigModalProps>
                 errorText={errors.height}
               >
                 <Input
-                  type="number"
-                  value={config.height || ''}
+                  value={config.height?.toString() ?? ''}
                   onChange={({ detail }) => {
-                    const value = parseInt(detail.value) || undefined;
+                    const value = parseNumberOrExpression(detail.value);
                     setConfig({ ...config, height: value });
                     validateField('height', value);
                   }}
@@ -547,43 +575,30 @@ export const TransformationConfigModal: React.FC<TransformationConfigModalProps>
           </SpaceBetween>
         );
 
-      case 'extract':
+      case 'extract': {
+        const extractField = (field: 'left' | 'top' | 'width' | 'height', label: string, description: string, fallback: number) => (
+          <FormField label={label} description={description}>
+            <Input
+              value={config[field]?.toString() ?? ''}
+              placeholder={fallback.toString()}
+              onChange={({ detail }) => setConfig({ ...config, [field]: parseNumberOrExpression(detail.value) })}
+              ariaLabel={`Extract ${label.toLowerCase()}`}
+            />
+          </FormField>
+        );
         return (
           <SpaceBetween size="m">
             <SpaceBetween size="s" direction="horizontal">
-              <FormField label="Left" description="X position">
-                <Input
-                  type="number"
-                  value={config.left?.toString() || '0'}
-                  onChange={({ detail }) => setConfig({ ...config, left: parseInt(detail.value) || 0 })}
-                />
-              </FormField>
-              <FormField label="Top" description="Y position">
-                <Input
-                  type="number"
-                  value={config.top?.toString() || '0'}
-                  onChange={({ detail }) => setConfig({ ...config, top: parseInt(detail.value) || 0 })}
-                />
-              </FormField>
+              {extractField('left', 'Left', 'X position', 0)}
+              {extractField('top', 'Top', 'Y position', 0)}
             </SpaceBetween>
             <SpaceBetween size="s" direction="horizontal">
-              <FormField label="Width" description="Extract width">
-                <Input
-                  type="number"
-                  value={config.width?.toString() || '100'}
-                  onChange={({ detail }) => setConfig({ ...config, width: parseInt(detail.value) || 100 })}
-                />
-              </FormField>
-              <FormField label="Height" description="Extract height">
-                <Input
-                  type="number"
-                  value={config.height?.toString() || '100'}
-                  onChange={({ detail }) => setConfig({ ...config, height: parseInt(detail.value) || 100 })}
-                />
-              </FormField>
+              {extractField('width', 'Width', 'Extract width', 100)}
+              {extractField('height', 'Height', 'Extract height', 100)}
             </SpaceBetween>
           </SpaceBetween>
         );
+      }
 
       case 'tint':
         return (
@@ -1215,7 +1230,39 @@ export const TransformationConfigModal: React.FC<TransformationConfigModalProps>
               </Box>
             </div>
 
-            {renderConfiguration()}
+            <Toggle
+              checked={jsonMode}
+              onChange={({ detail }) => {
+                if (detail.checked) setJsonValue(JSON.stringify(getConfigValue(), null, 2));
+                setErrors({});
+                setJsonMode(detail.checked);
+              }}
+            >
+              Edit value as JSON
+            </Toggle>
+
+            {jsonMode ? (
+              <FormField
+                label="Value (JSON)"
+                description="The transformation value as stored in the policy."
+                errorText={errors.general}
+              >
+                <Textarea
+                  value={jsonValue}
+                  onChange={({ detail }) => setJsonValue(detail.value)}
+                  rows={6}
+                  ariaLabel="Transformation value JSON"
+                />
+              </FormField>
+            ) : (
+              renderConfiguration()
+            )}
+
+            <Box variant="small" color="text-body-secondary">
+              Numbers can also be path parameter expressions, e.g. <Box variant="code">{'{left}+{width}'}</Box>. They
+              use the values the mapping's path pattern captures (named groups such as (?&lt;left&gt;[0-9]+), or
+              {' {1}, {2}, …'}) with + - * /, parentheses, min(), max() and round().
+            </Box>
 
             {transformation.id !== 'smartCrop' && (
             <SpaceBetween size="s">

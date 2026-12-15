@@ -135,8 +135,15 @@ describe('UrlBuilder.resolvePath', () => {
       expect(UrlBuilder.buildOriginUrl(mockReq('/API/X/Img.PNG'), plain, '/api/*')).toBe(`${DOMAIN}/X/Img.PNG`);
     });
 
-    it('consumes one segment per inner wildcard', () => {
-      expect(UrlBuilder.buildOriginUrl(mockReq('/a/b/c/img.png'), plain, '/a/*/c/*')).toBe(`${DOMAIN}/img.png`);
+    it('strips a regex segment like a literal one', () => {
+      const pattern = '/auto_980/(?<width>[0-9]+)_(?<height>[0-9]+)_(?<left>[0-9]+)_(?<top>[0-9]+)/*';
+      expect(UrlBuilder.buildOriginUrl(mockReq('/auto_980/2400_1350_0_125/2026/04/a.jpg'), plain, pattern)).toBe(
+        `${DOMAIN}/2026/04/a.jpg`
+      );
+    });
+
+    it('keeps the path when the regex segment does not match', () => {
+      expect(UrlBuilder.stripPathPattern('/auto_980/abc/a.jpg', '/auto_980/([0-9]+)/*')).toBe('/auto_980/abc/a.jpg');
     });
 
     it('reduces an exact pattern match to the root', () => {

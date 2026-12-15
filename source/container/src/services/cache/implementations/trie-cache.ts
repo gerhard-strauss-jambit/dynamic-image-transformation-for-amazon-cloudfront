@@ -5,6 +5,15 @@ import { CacheManager } from '../interfaces/cache-manager';
 import { TrieCacheConfig } from '../config/cache-defaults';
 import { TrieNode, createTrieNode } from '../utils/trie-utils';
 
+/** Children of a trie node whose key is a regex segment ("re:" + source) match one request segment by regex. */
+export const REGEX_SEGMENT_PREFIX = 're:';
+
+export interface TrieMatch<T> {
+  value: T;
+  /** Request segments (original case) consumed by regex children, in order */
+  regexSegments: string[];
+}
+
 /**
  * In-memory trie cache implementation optimized for path-based mapping & host header mapping.
  * Provides efficient prefix matching.
@@ -128,16 +137,32 @@ export class TrieCache<T> implements CacheManager<T> {
    * with exact matches prioritized over wildcards at the same depth.
    */
   async findLongestPrefix(path: string): Promise<T | null> {
+    return (await this.findLongestPrefixMatch(path))?.value ?? null;
+  }
+
+  /**
+   * Like findLongestPrefix, and also returns the request segments matched by regex children.
+   * originalPath supplies those segments in their original case when path was normalized (lower-cased).
+   */
+  async findLongestPrefixMatch(path: string, originalPath?: string): Promise<TrieMatch<T> | null> {
     const segments = this.splitPath(path);
-    const matches: Array<{ value: T; depth: number; isWildcard: boolean }> = [];
+    const originalSegments = originalPath !== undefined ? this.splitPath(originalPath) : segments;
+    // rank: 0 exact, 1 regex, 2 wildcard; the worst kind on the path decides the tie-break at equal depth
+    const matches: Array<{ value: T; depth: number; rank: number; regexSegments: string[] }> = [];
 
     // Recursive function to explore all possible paths
-    const explorePaths = (node: TrieNode<T>, segmentIndex: number, depth: number, hasWildcard: boolean) => {
+    const explorePaths = (
+      node: TrieNode<T>,
+      segmentIndex: number,
+      depth: number,
+      rank: number,
+      regexSegments: string[]
+    ) => {
       // Record match if this node has a value
       if (node.value) {
         // Only record prefix matches if allowed, or if we've consumed all segments (exact/wildcard match)
         if (this.config.allowPrefixMatching || segmentIndex >= segments.length) {
-          matches.push({ value: node.value, depth, isWildcard: hasWildcard });
+          matches.push({ value: node.value, depth, rank, regexSegments });
         }
       }
 
@@ -150,37 +175,55 @@ export class TrieCache<T> implements CacheManager<T> {
 
       // Try exact match first
       if (node.children.has(currentSegment)) {
-        explorePaths(node.children.get(currentSegment)!, segmentIndex + 1, depth + 1, hasWildcard);
+        explorePaths(node.children.get(currentSegment)!, segmentIndex + 1, depth + 1, rank, regexSegments);
+      }
+
+      // Try regex segments (compiled once per node and key)
+      for (const [key, child] of node.children) {
+        if (!key.startsWith(REGEX_SEGMENT_PREFIX)) continue;
+        const original = originalSegments[segmentIndex] ?? currentSegment;
+        if (this.getSegmentRegex(key).test(original)) {
+          explorePaths(child, segmentIndex + 1, depth + 1, Math.max(rank, 1), [...regexSegments, original]);
+        }
       }
 
       // Try wildcard match
       if (node.children.has('*')) {
-        explorePaths(node.children.get('*')!, segmentIndex + 1, depth + 1, true);
+        explorePaths(node.children.get('*')!, segmentIndex + 1, depth + 1, 2, regexSegments);
       }
     };
 
     // Start exploration from root
-    explorePaths(this.root, 0, 0, false);
+    explorePaths(this.root, 0, 0, 0, []);
 
     if (matches.length === 0) {
       return null;
     }
 
     // Sort matches: prioritize by depth (longest), then exact matches over wildcards
-    // Depth beats exactness: a deeper wildcard match (/a/*/c) outranks a shallower exact one (/a/b). hasWildcard is
+    // Depth beats exactness: a deeper wildcard match (/a/*/c) outranks a shallower exact one (/a/b). The rank is
     // sticky, so one '*' anywhere on the path marks the whole match as wildcard for the tie-break.
     matches.sort((a, b) => {
       if (a.depth !== b.depth) {
         return b.depth - a.depth; // Longer matches first
       }
-      // Same depth: exact matches beat wildcard matches
-      if (a.isWildcard !== b.isWildcard) {
-        return a.isWildcard ? 1 : -1;
-      }
-      return 0;
+      // Same depth: exact matches beat regex matches, which beat wildcard matches
+      return a.rank - b.rank;
     });
 
-    return matches[0].value;
+    return { value: matches[0].value, regexSegments: matches[0].regexSegments };
+  }
+
+  private readonly segmentRegexes = new Map<string, RegExp>();
+
+  private getSegmentRegex(key: string): RegExp {
+    let regex = this.segmentRegexes.get(key);
+    if (!regex) {
+      // Same semantics as parsePathPattern in data-models: whole segment, case-insensitive.
+      regex = new RegExp(`^(?:${key.slice(REGEX_SEGMENT_PREFIX.length)})$`, 'i');
+      this.segmentRegexes.set(key, regex);
+    }
+    return regex;
   }
 
   private splitPath(path: string): string[] {

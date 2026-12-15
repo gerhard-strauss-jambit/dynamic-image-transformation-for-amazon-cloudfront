@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { matchPathPattern, PathParameters } from '@dit/data-models';
 import { TrieCache } from '../implementations/trie-cache';
 import { PATH_MAPPING_CACHE_CONFIG } from '../config/cache-defaults';
 import { getPathCacheKey } from '../utils/simplified-cache-key';
@@ -28,7 +29,23 @@ export class PathMappingCache {
    * This is the primary method for request routing
    */
   async findBestMatch(requestPath: string): Promise<PathMapping | null> {
-    return await this.cache.findLongestPrefix(requestPath);
+    return (await this.findBestMatchWithParameters(requestPath))?.mapping ?? null;
+  }
+
+  /**
+   * Best matching mapping plus the path parameters captured by its regex segments
+   * (empty for patterns without regex segments).
+   */
+  async findBestMatchWithParameters(
+    requestPath: string
+  ): Promise<{ mapping: PathMapping; pathParameters: PathParameters } | null> {
+    const match = await this.cache.findLongestPrefixMatch(getPathCacheKey(requestPath), requestPath);
+    if (!match) return null;
+    if (match.regexSegments.length === 0) return { mapping: match.value, pathParameters: {} };
+    // The trie found the mapping; the shared matcher extracts named and positional groups the same way the
+    // management API and Admin UI interpret the pattern.
+    const parameters = matchPathPattern(match.value.pathPattern, requestPath)?.params ?? {};
+    return { mapping: match.value, pathParameters: { ...parameters } };
   }
 
   /**

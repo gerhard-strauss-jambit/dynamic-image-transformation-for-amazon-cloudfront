@@ -11,6 +11,7 @@ import {
   Modal
 } from '@cloudscape-design/components';
 import { useNavigate, useParams } from 'react-router';
+import { getParameterNames } from '@data-models';
 import { useMapping } from '../hooks/useMapping';
 import { useFlashMessages } from '../hooks/useFlashMessages';
 import { useTypedNavigate } from '../hooks/useTypedNavigate';
@@ -37,6 +38,11 @@ const MappingDetails: React.FC = () => {
     const origin = allOrigins?.find(o => o.originId === originId);
     return origin?.originName || originId;
   };
+
+  // Named groups if the pattern has any, otherwise the positional ones
+  const allParameterNames = getParameterNames(mapping?.pathPattern);
+  const namedParameters = allParameterNames.filter(name => !/^[0-9]$/.test(name));
+  const pathParameterNames = namedParameters.length > 0 ? namedParameters : allParameterNames;
 
   const getPolicyName = (policyId?: string) => {
     if (!policyId) return 'None';
@@ -134,6 +140,9 @@ const MappingDetails: React.FC = () => {
                 { label: 'Path Pattern', value: mapping.pathPattern || 'None' },
                 ...(mapping.pathPattern
                   ? [{ label: 'Strip Path Pattern', value: mapping.stripPathPattern ? 'Yes' : 'No' }]
+                  : []),
+                ...(pathParameterNames.length > 0
+                  ? [{ label: 'Path Parameters', value: pathParameterNames.map(name => `{${name}}`).join(', ') }]
                   : [])
               ]}
             />

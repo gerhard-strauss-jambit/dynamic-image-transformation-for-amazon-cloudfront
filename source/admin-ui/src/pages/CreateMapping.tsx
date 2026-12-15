@@ -23,7 +23,8 @@ import { MappingHelpPanel } from '../components/help/MappingHelpPanel';
 import { useFlashMessages } from '../hooks/useFlashMessages';
 import { MappingService } from '../services/mappingService';
 import { ROUTES } from '../constants/routes';
-import { MappingCreate } from '@data-models';
+import { MappingCreate, findMissingParameters, getReferencedParameters } from '@data-models';
+import { PathPatternTester } from '../components/mapping/PathPatternTester';
 import { validateMappingCreateData, validateMappingUpdateData } from '../utils/validation';
 
 const CreateMappingContent: React.FC = () => {
@@ -103,9 +104,27 @@ const CreateMappingContent: React.FC = () => {
   const hasPathPattern = !!formData.pathPattern?.trim();
   const stripPathPattern = hasPathPattern && formData.stripPathPattern === true;
 
+  // The selected policy's path parameter expressions need values the path pattern captures.
+  const selectedPolicy = allPolicies.find(policy => policy.policyId === formData.policyId);
+  const policyParameters = selectedPolicy ? getReferencedParameters(selectedPolicy.policyJSON) : [];
+  const missingParameters = selectedPolicy
+    ? findMissingParameters(hasPathPattern ? formData.pathPattern?.trim() : undefined, selectedPolicy.policyJSON)
+    : [];
+  const formatNames = (names: string[]) => names.map(name => `{${name}}`).join(', ');
+  const policyParameterError = missingParameters.length === 0
+    ? undefined
+    : hasPathPattern
+      ? `This policy uses the path parameters ${formatNames(missingParameters)}, which the path pattern does not capture.`
+      : `This policy uses the path parameters ${formatNames(missingParameters)}; it needs a path pattern that captures them.`;
+
   const handleSubmit = async () => {
     setShowValidation(true);
     setValidationErrors({});
+
+    if (policyParameterError) {
+      setValidationErrors({ policyId: policyParameterError });
+      return;
+    }
 
     // Check that at least one pattern field is provided
     if (!formData.hostHeaderPattern?.trim() && !formData.pathPattern?.trim()) {
@@ -289,7 +308,7 @@ const CreateMappingContent: React.FC = () => {
                     variant="primary" 
                     onClick={handleSubmit}
                     loading={loading}
-                    disabled={!formData.mappingName || !formData.originId || loadingMapping}
+                    disabled={!formData.mappingName || !formData.originId || loadingMapping || !!policyParameterError}
                   >
                     {isEditing ? 'Update mapping' : 'Create mapping'}
                   </Button>
@@ -359,6 +378,7 @@ const CreateMappingContent: React.FC = () => {
                   <FormField
                     label="Path pattern"
                     description="Pattern to match against the request path"
+                    constraintText={'Segments: literal text, * as the last segment, or a regular expression that matches one whole segment and captures path parameters for the policy, e.g. /auto_980/(?<width>[0-9]+)_(?<height>[0-9]+)/*'}
                     controlId="mapping-path-pattern"
                     errorText={validationErrors.pathPattern}
                   >
@@ -383,10 +403,23 @@ const CreateMappingContent: React.FC = () => {
                     </Checkbox>
                   </FormField>
 
+                  {hasPathPattern && !validationErrors.pathPattern && (
+                    <PathPatternTester
+                      pathPattern={formData.pathPattern?.trim() ?? ''}
+                      stripPathPattern={stripPathPattern}
+                    />
+                  )}
+
                   <FormField
                     label="Transformation Policy (optional)"
                     description="Optional transformation policy to apply to this mapping"
                     controlId="mapping-policy"
+                    errorText={validationErrors.policyId || policyParameterError}
+                    constraintText={
+                      policyParameters.length > 0 && !policyParameterError
+                        ? `Uses the path parameters ${formatNames(policyParameters)}, all captured by the path pattern.`
+                        : undefined
+                    }
                   >
                     <Select
                       selectedOption={policyOptions.find(opt => opt.value === formData.policyId) || null}

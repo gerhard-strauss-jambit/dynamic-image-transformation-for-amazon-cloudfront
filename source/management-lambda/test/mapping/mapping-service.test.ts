@@ -40,6 +40,10 @@ describe("MappingService", () => {
     // create/update now read both mapping partitions for the uniqueness check; default to an empty table
     mockDynamoDBCommands.query.mockResolvedValue({ Items: [] });
     mappingService = new MappingService(TABLE_NAME);
+    // Policies used by these tests reference no path parameters unless a test says otherwise.
+    (mappingService as any).loadPolicyJSON = jest.fn().mockResolvedValue({
+      transformations: [{ transformation: "resize", value: { width: 100 } }],
+    });
   });
 
   describe("update — pre-write invariant", () => {

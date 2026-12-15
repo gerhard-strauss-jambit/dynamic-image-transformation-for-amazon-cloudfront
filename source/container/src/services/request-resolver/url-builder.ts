@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Request } from 'express';
+import { stripMatchedSegments } from '@dit/data-models';
 import { OriginConfiguration } from '../cache/domain/origin-cache';
 
 export class UrlBuilder {
@@ -15,34 +16,12 @@ export class UrlBuilder {
     return originResult.originDomain + path;
   }
 
-  // Removes the literal segments of the matched pattern from the start of the request path
-  // (/api/* + /API/x/Img.png -> /x/Img.png). A wildcard segment consumes one request segment, the
-  // trailing "*" keeps the rest. Segments compare case-insensitively (path pattern cache keys are
-  // lower-cased), the remaining path keeps its case. If the prefix does not match, the path is returned unchanged.
+  // Removes the segments matched by the pattern from the start of the request path
+  // (/api/* + /API/x/Img.png -> /x/Img.png, /a/([0-9]+)/* + /a/12/x.png -> /x.png). Literal segments compare
+  // case-insensitively, a regex segment matches one whole segment, the trailing "*" keeps the rest; the remaining
+  // path keeps its case. If the pattern does not match, the path is returned unchanged.
   static stripPathPattern(requestPath: string, pathPattern: string): string {
-    const split = (p: string) => p.split('/').filter(s => s.length > 0);
-    const patternSegments = split(pathPattern);
-    if (patternSegments[patternSegments.length - 1] === '*') {
-      patternSegments.pop();
-    }
-    if (patternSegments.length === 0) {
-      return requestPath;
-    }
-
-    const requestSegments = split(requestPath);
-    if (requestSegments.length < patternSegments.length) {
-      return requestPath;
-    }
-    const matches = patternSegments.every(
-      (segment, i) => segment === '*' || segment.toLowerCase() === requestSegments[i].toLowerCase()
-    );
-    if (!matches) {
-      return requestPath;
-    }
-
-    const rest = requestSegments.slice(patternSegments.length);
-    const trailingSlash = rest.length > 0 && requestPath.endsWith('/');
-    return '/' + rest.join('/') + (trailingSlash ? '/' : '');
+    return stripMatchedSegments(pathPattern, requestPath);
   }
 
   // originPath is spliced in before the filename and the request's directory prefix is kept

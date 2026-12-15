@@ -83,6 +83,9 @@ export class RequestResolverService {
         if (mappingResult.resolvedBy === 'path' && mappingResult.pathMatch?.stripPathPattern) {
           stripPattern = mappingResult.pathMatch.pathPattern;
         }
+        if (mappingResult.pathParameters && Object.keys(mappingResult.pathParameters).length > 0) {
+          imageRequest.pathParameters = mappingResult.pathParameters;
+        }
       }
 
       // Step 4: Build final URL

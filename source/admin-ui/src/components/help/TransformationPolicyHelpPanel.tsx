@@ -24,6 +24,20 @@ export const TransformationPolicyHelpPanel: React.FC = () => (
       </Box>
 
       <Box>
+        <strong>Path parameters:</strong>
+        <p>
+          Numeric values can be expressions over path parameters that the mapping's path pattern captures, e.g.
+          an Extract with Left {'{left}'}, Top {'{top}'}, Width {'{width}'} and Height {'{height}'}, followed by a
+          Resize to width 980. Expressions support + - * /, parentheses, min(), max() and round(); results are
+          rounded to whole numbers. Use "Edit value as JSON" to use them in any transformation.
+        </p>
+        <p>
+          A policy with path parameters cannot be the default policy, and every mapping that uses it must capture
+          its parameters. The policy details page lists those mappings.
+        </p>
+      </Box>
+
+      <Box>
         <strong>Getting Started:</strong>
         <ol>
           <li>Click "Create transformation policy" to define processing rules</li>

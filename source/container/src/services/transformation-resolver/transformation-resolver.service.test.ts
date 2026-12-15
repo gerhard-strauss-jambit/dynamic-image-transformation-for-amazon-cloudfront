@@ -8,6 +8,7 @@ import { CacheRegistry } from '../cache/cache-registry';
 import { ImageProcessingRequest } from '../../types/image-processing-request';
 import { Transformation, TransformationPolicy } from '../../types/transformation';
 import { PolicyNotFoundError } from './errors/policy-not-found.error';
+import { ValidationError } from '../request-resolver/errors/validation.error';
 
 // Custom interface for test mocks to allow parsed query parameter types
 interface TestRequest extends Omit<Request, 'query'> {
@@ -189,6 +190,70 @@ describe('TransformationResolverService', () => {
       
       await expect(service.resolve(mockRequest as TestRequest, mockImageRequest))
         .rejects.toThrow(PolicyNotFoundError);
+    });
+  });
+
+  describe('path parameters', () => {
+    const cropPolicy = (): TransformationPolicy => ({
+      policyId: 'crop-policy',
+      policyName: 'Crop',
+      transformations: [
+        { type: 'extract', value: ['{left}', '{top}', '{left}+{width}', '{top}+{height}'], source: 'policy' },
+        { type: 'resize', value: { width: 980 }, source: 'policy' }
+      ],
+      isDefault: false
+    });
+
+    beforeEach(() => {
+      mockImageRequest.policy = { id: 'crop-policy' };
+    });
+
+    it('evaluates expressions with the captured parameters', async () => {
+      mockPolicyCache.getPolicy.mockResolvedValue(cropPolicy());
+      mockImageRequest.pathParameters = { width: '2400', height: '1350', left: '0', top: '125' };
+
+      await service.resolve(mockRequest as TestRequest, mockImageRequest);
+
+      expect(mockImageRequest.transformations!.find(t => t.type === 'extract')!.value).toEqual([0, 125, 2400, 1475]);
+      expect(mockImageRequest.transformations!.find(t => t.type === 'resize')!.value).toEqual({ width: 980 });
+    });
+
+    it('drops the crop when width or height is 0', async () => {
+      mockPolicyCache.getPolicy.mockResolvedValue(cropPolicy());
+      mockImageRequest.pathParameters = { width: '0', height: '0', left: '0', top: '0' };
+
+      await service.resolve(mockRequest as TestRequest, mockImageRequest);
+
+      expect(mockImageRequest.transformations!.map(t => t.type)).toEqual(['resize']);
+    });
+
+    it('does not modify the cached policy', async () => {
+      const policy = cropPolicy();
+      mockPolicyCache.getPolicy.mockResolvedValue(policy);
+      mockImageRequest.pathParameters = { width: '10', height: '10', left: '1', top: '2' };
+
+      await service.resolve(mockRequest as TestRequest, mockImageRequest);
+
+      expect(policy.transformations[0].value).toEqual(['{left}', '{top}', '{left}+{width}', '{top}+{height}']);
+    });
+
+    it('rejects a request without the parameters the policy needs', async () => {
+      mockPolicyCache.getPolicy.mockResolvedValue(cropPolicy());
+
+      await expect(service.resolve(mockRequest as TestRequest, mockImageRequest)).rejects.toThrow(ValidationError);
+      await expect(service.resolve(mockRequest as TestRequest, mockImageRequest)).rejects.toThrow('{left}');
+    });
+
+    it('rejects values that the transformation does not accept', async () => {
+      mockPolicyCache.getPolicy.mockResolvedValue({
+        ...cropPolicy(),
+        transformations: [{ type: 'resize', value: { width: '{width}' }, source: 'policy' }]
+      });
+      mockImageRequest.pathParameters = { width: '99999' };
+
+      await expect(service.resolve(mockRequest as TestRequest, mockImageRequest)).rejects.toThrow(
+        'the path parameters give an invalid value'
+      );
     });
   });
 

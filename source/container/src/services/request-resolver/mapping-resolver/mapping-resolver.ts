@@ -22,8 +22,11 @@ export class MappingResolver implements IMappingResolver {
     const hostMatch = await this.headerMappingCache.findBestMatch(hostHeader).catch(() => null);
     
     let pathMatch = null;
+    let pathParameters = {};
     if (!hostMatch) {
-      pathMatch = await this.pathMappingCache.findBestMatch(requestPath).catch(() => null);
+      const result = await this.pathMappingCache.findBestMatchWithParameters(requestPath).catch(() => null);
+      pathMatch = result?.mapping ?? null;
+      pathParameters = result?.pathParameters ?? {};
     }
 
     const selectedMapping = hostMatch || pathMatch;
@@ -46,7 +49,8 @@ export class MappingResolver implements IMappingResolver {
       pathMatch: pathMatch || undefined,
       hostMatch: hostMatch || undefined,
       selectedMapping,
-      resolvedBy: hostMatch ? 'host' : 'path'
+      resolvedBy: hostMatch ? 'host' : 'path',
+      pathParameters
     };
   }
 }

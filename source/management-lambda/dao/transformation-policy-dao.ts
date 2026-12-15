@@ -202,6 +202,33 @@ export class TransformationPolicyDAO extends BaseDAO<DBTransformationPolicy, Tra
     await this.ddbDocClient.send(command);
   }
 
+  /**
+   * Path patterns of the path mappings that use the policy (host header mappings have no path parameters).
+   * The POLICY# prefix must match what MappingDAO.convertToDB writes to GSI3PK.
+   */
+  async getMappingPathPatterns(id: string): Promise<{ mappingName: string; pathPattern: string }[]> {
+    const patterns: { mappingName: string; pathPattern: string }[] = [];
+    let ExclusiveStartKey: Record<string, unknown> | undefined;
+    do {
+      const data = await this.ddbDocClient.send(
+        new QueryCommand({
+          TableName: this.tableName,
+          IndexName: "GSI3",
+          KeyConditionExpression: "GSI3PK = :gsi3pk",
+          ExpressionAttributeValues: { ":gsi3pk": `POLICY#${id}` },
+          ExclusiveStartKey,
+        })
+      );
+      for (const item of data.Items ?? []) {
+        if (item.GSI1PK === DBEntityType.PATH_MAPPING) {
+          patterns.push({ mappingName: item.Data?.mappingName ?? item.PK, pathPattern: item.GSI1SK });
+        }
+      }
+      ExclusiveStartKey = data.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
+    return patterns;
+  }
+
   // The POLICY# prefix must match what MappingDAO.convertToDB writes to GSI3PK.
   private async mappingExists(id: string): Promise<boolean> {
     const data = await this.ddbDocClient.send(

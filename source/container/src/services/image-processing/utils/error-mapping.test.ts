@@ -48,6 +48,12 @@ describe('ErrorMapper', () => {
       expect(result.message).toContain('too large');
     });
 
+    it('should map a crop area outside the image to a 400', () => {
+      const result = ErrorMapper.mapError(new Error('extract_area: bad extract area'));
+      expect(result.statusCode).toBe(400);
+      expect(result.message).toContain('outside the image');
+    });
+
     it('should wrap unknown errors as ProcessingFailure', () => {
       const error = new Error('Some unknown error');
       const result = ErrorMapper.mapError(error);

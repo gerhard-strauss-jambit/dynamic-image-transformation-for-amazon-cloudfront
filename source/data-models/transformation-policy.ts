@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
+import { forEachExpression, getExpressionParameters, ExpressionError, mapExpressions } from "./path-parameters";
 
 // Caps on smart-crop inputs; keep in sync with the parser mirror in container's smart-crop-parser.ts.
 const SMART_CROP_MAX_LABELS = 50;
@@ -236,12 +237,11 @@ const conditionSchema = z.strictObject({
   value: z.union([z.string(), z.number(), z.array(z.union([z.string(), z.number()])).max(50, "At most 50 condition values")]),
 });
 
+// Value an expression stands for while the rest of the transformation value is validated.
+const EXPRESSION_SAMPLE_VALUE = 100;
+
 // Policy schema union of above value schemas
-const policySchema = z
-  .strictObject({
-    transformations: z
-      .array(
-        z.discriminatedUnion("transformation", [
+const transformationEntrySchema = z.discriminatedUnion("transformation", [
           z.strictObject({
             transformation: z.literal("animated"),
             value: transformationSchemas.animated,
@@ -352,8 +352,62 @@ const policySchema = z
             value: transformationSchemas.watermark,
             condition: conditionSchema.optional(),
           }),
-        ])
-      )
+        ]);
+
+/**
+ * A transformation entry whose numeric values may be path parameter expressions such as "{left}+{width}".
+ * Entries without expressions are parsed by transformationEntrySchema unchanged. Entries with expressions are
+ * checked for expression syntax, then validated with each expression replaced by a sample number; the stored
+ * entry keeps the expressions, which the container evaluates per request.
+ */
+const entryHasExpressions = (entry: unknown): boolean => {
+  let found = false;
+  forEachExpression((entry as { value?: unknown } | null)?.value, () => {
+    found = true;
+  });
+  return found;
+};
+
+const withSampleValues = (entry: unknown): unknown => ({
+  ...(entry as object),
+  value: mapExpressions((entry as { value: unknown }).value, () => EXPRESSION_SAMPLE_VALUE),
+});
+
+/**
+ * Entries without expressions are parsed by transformationEntrySchema exactly as before (same messages and
+ * issue codes). Entries with expressions are checked for expression syntax and validated with each expression
+ * replaced by a sample number, so number ranges, tuple lengths and refinements still apply. The parsed result
+ * keeps the expressions; the container evaluates them per request.
+ */
+const transformationWithExpressionsSchema = z.union([
+  transformationEntrySchema,
+  z
+    .custom<z.infer<typeof transformationEntrySchema>>((entry) => entryHasExpressions(entry))
+    .superRefine((entry, ctx) => {
+      forEachExpression((entry as { value?: unknown }).value, (expression, path) => {
+        try {
+          getExpressionParameters(expression);
+        } catch (e) {
+          ctx.addIssue({
+            code: "custom",
+            message: e instanceof ExpressionError ? e.message : "Invalid expression",
+            path: ["value", ...path],
+          });
+        }
+      });
+      const result = transformationEntrySchema.safeParse(withSampleValues(entry));
+      if (!result.success) {
+        result.error.issues.forEach((issue) =>
+          ctx.addIssue({ code: "custom", message: issue.message, path: issue.path as (string | number)[] })
+        );
+      }
+    }),
+]);
+
+const policySchema = z
+  .strictObject({
+    transformations: z
+      .array(transformationWithExpressionsSchema)
       .min(1, "At least 1 transformation required")
       .max(100, "At most 100 transformations supported")
       .optional(),

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
+import { validatePathPattern } from "./path-parameters";
 
 // Strict validation schemas for user inputs
 const mappingIdSchema = z.uuid({ version: "v4" });
@@ -20,11 +21,21 @@ const hostHeaderPatternSchema = z
     /^(?:\*\.)?[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/,
     "Invalid host pattern - use format: example.com or *.example.com"
   );
+// Segments are literal ([a-zA-Z0-9._-]), a trailing *, or a regular expression that matches one whole
+// segment and captures path parameters, e.g. /auto_980/(?<width>[0-9]+)_(?<height>[0-9]+)/*
 const pathPatternSchema = z
   .string()
   .min(1)
   .max(1023)
-  .regex(/^\/(?:[a-zA-Z0-9._-]+\/?)*(?:\*)?$/, "Invalid path pattern - use format: /path or /path/* for wildcards");
+  .superRefine((pattern, ctx) => {
+    const error = validatePathPattern(pattern);
+    if (error) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Invalid path pattern - use format: /path, /path/* or /path/(regex)/*: ${error}`,
+      });
+    }
+  });
 const originIdSchema = z.uuid({ version: "v4" });
 const policyIdSchema = z.uuid({ version: "v4" });
 // When true, the literal part of the matched path pattern is removed from the request path

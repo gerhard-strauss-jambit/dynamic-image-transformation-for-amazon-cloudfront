@@ -23,6 +23,47 @@ describe('PathMappingCache', () => {
     pathMappingCache = new PathMappingCache();
   });
 
+  describe('regex segments (path parameters)', () => {
+    const crop: PathMapping = {
+      pathPattern: '/auto_980/(?<width>[0-9]+)_(?<height>[0-9]+)_(?<left>[0-9]+)_(?<top>[0-9]+)/*',
+      originId: 'origin-crop',
+      policyId: 'policy-crop'
+    };
+
+    it('matches and returns the captured parameters', async () => {
+      await pathMappingCache.cachePathMapping(crop);
+      const result = await pathMappingCache.findBestMatchWithParameters('/auto_980/2400_1350_0_125/2026/a.jpg');
+      expect(result?.mapping).toEqual(crop);
+      expect(result?.pathParameters).toMatchObject({ width: '2400', height: '1350', left: '0', top: '125', '4': '125' });
+    });
+
+    it('does not match a segment the regex rejects', async () => {
+      await pathMappingCache.cachePathMapping(crop);
+      expect(await pathMappingCache.findBestMatch('/auto_980/abc/a.jpg')).toBeNull();
+    });
+
+    it('matches the literal prefix case-insensitively and keeps the parameter case', async () => {
+      await pathMappingCache.cachePathMapping({ pathPattern: '/img/(?<id>[a-z]+)/*', originId: 'o' });
+      const result = await pathMappingCache.findBestMatchWithParameters('/IMG/AbC/x.jpg');
+      expect(result?.pathParameters.id).toBe('AbC');
+    });
+
+    it('prefers an exact segment over a regex segment over a wildcard at the same depth', async () => {
+      await pathMappingCache.cachePathMapping({ pathPattern: '/a/*', originId: 'wildcard' });
+      await pathMappingCache.cachePathMapping({ pathPattern: '/a/([0-9]+)/*', originId: 'regex' });
+      await pathMappingCache.cachePathMapping({ pathPattern: '/a/42/*', originId: 'exact' });
+
+      expect((await pathMappingCache.findBestMatch('/a/42/x.jpg'))?.originId).toBe('exact');
+      expect((await pathMappingCache.findBestMatch('/a/7/x.jpg'))?.originId).toBe('regex');
+      expect((await pathMappingCache.findBestMatch('/a/b/x.jpg'))?.originId).toBe('wildcard');
+    });
+
+    it('returns no parameters for plain patterns', async () => {
+      await pathMappingCache.cachePathMapping({ pathPattern: '/images/*', originId: 'o' });
+      expect((await pathMappingCache.findBestMatchWithParameters('/images/a.jpg'))?.pathParameters).toEqual({});
+    });
+  });
+
   describe('findBestMatch', () => {
     it('should return null when path mapping not found in cache', async () => {
       const result = await pathMappingCache.findBestMatch(testPath);

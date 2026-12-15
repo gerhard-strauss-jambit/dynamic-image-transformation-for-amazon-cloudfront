@@ -51,6 +51,8 @@ export interface ImageProcessingRequest {
   transformations?: Transformation[];
   
   // Policy ID (populated by RequestResolver when a Mapping contains a policyId)
+  /** Values captured by regex segments of the matched path pattern, referenced by policy expressions */
+  pathParameters?: Record<string, string>;
   policy?: { id: string;}
   
   // Response configuration

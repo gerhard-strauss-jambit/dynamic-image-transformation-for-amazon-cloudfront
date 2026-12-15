@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Request } from 'express';
+import { forEachExpression, resolveParameters, transformationSchemas, ExpressionError } from '@dit/data-models';
+import { ValidationError } from '../request-resolver/errors/validation.error';
 import { ImageProcessingRequest } from '../../types/image-processing-request';
 import { Transformation } from '../../types/transformation';
 import { PolicyCache } from '../cache/domain/policy-cache';
@@ -27,7 +29,7 @@ export class TransformationResolverService {
 
     const urlTransformations = extractUrlTransformations(req, imageRequest.requestId);
     const policy = await this.policyResolver.resolvePolicy(req, imageRequest);
-    const policyTransformations = policy?.transformations || [];
+    const policyTransformations = this.resolvePathParameters(policy?.transformations || [], imageRequest);
     const optimizedPolicyTransformations = applyAutoOptimizations(policyTransformations, req, policy, imageRequest);
     const allTransformations = applyPrecedence(urlTransformations, optimizedPolicyTransformations);
     const conditionalTransformations = evaluateConditionals(allTransformations, req);
@@ -51,6 +53,54 @@ export class TransformationResolverService {
     imageRequest.timings.transformationResolution.endMs = Date.now();
     imageRequest.timings.transformationResolution.durationMs = 
       imageRequest.timings.transformationResolution.endMs - startTime;
+  }
+
+  /**
+   * Evaluates path parameter expressions ("{left}+{width}") in policy values with the parameters captured by the
+   * mapping. Returns new objects; the cached policy is shared by all requests and is never modified.
+   * A missing parameter or an invalid result is a client error (400): the URL does not fit the policy.
+   * A crop with zero width or height (e.g. "/0_0_0_0/") means "no crop": the extract is dropped.
+   */
+  private resolvePathParameters(transformations: Transformation[], imageRequest: ImageProcessingRequest): Transformation[] {
+    const params = imageRequest.pathParameters ?? {};
+    return transformations.flatMap(transformation => {
+      let hasExpressions = false;
+      forEachExpression(transformation.value, () => { hasExpressions = true; });
+      if (!hasExpressions) return [transformation];
+
+      let value: unknown;
+      try {
+        value = resolveParameters(transformation.value, params);
+      } catch (error) {
+        const message = error instanceof ExpressionError ? error.message : 'Invalid path parameter expression';
+        throw new ValidationError(`Cannot apply ${transformation.type}: ${message}`);
+      }
+      if (transformation.type === 'extract' && isEmptyCrop(value)) {
+        console.log(JSON.stringify({
+          requestId: imageRequest.requestId,
+          component: 'TransformationResolver',
+          operation: 'path_parameters_crop_skipped',
+          value
+        }));
+        return [];
+      }
+      const schema = (transformationSchemas as Record<string, { safeParse: (v: unknown) => any }>)[transformation.type];
+      const result = schema?.safeParse(value);
+      if (result && !result.success) {
+        throw new ValidationError(
+          `Cannot apply ${transformation.type}: the path parameters give an invalid value`,
+          `${transformation.type} = ${JSON.stringify(value)}: ${result.error.issues[0]?.message}`
+        );
+      }
+      console.log(JSON.stringify({
+        requestId: imageRequest.requestId,
+        component: 'TransformationResolver',
+        operation: 'path_parameters_applied',
+        transformation: transformation.type,
+        value
+      }));
+      return [{ ...transformation, value: result ? result.data : value }];
+    });
   }
 
   private logTransformationMetrics(requestId: string, transformations: Transformation[]): void {
@@ -91,4 +141,9 @@ export class TransformationResolverService {
     }
     return TransformationResolverService.instance;
   }
+}
+
+/** An extract [left, top, right, bottom] whose width or height is 0. */
+function isEmptyCrop(value: unknown): boolean {
+  return Array.isArray(value) && value.length === 4 && (value[2] === value[0] || value[3] === value[1]);
 }

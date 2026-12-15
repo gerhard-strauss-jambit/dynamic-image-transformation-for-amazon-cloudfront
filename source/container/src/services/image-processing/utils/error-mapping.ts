@@ -30,6 +30,13 @@ export class ErrorMapper {
       messageTransform: () => 'You have provided a FaceIndex value that exceeds the length of the zero-based detectedFaces array.'
     },
     {
+      // extract coordinates outside the image, e.g. from path parameters or URL edits
+      pattern: 'extract_area: bad extract area',
+      statusCode: 400,
+      errorType: 'BadRequest',
+      messageTransform: () => 'The crop area lies outside the image.'
+    },
+    {
       pattern: 'Input image exceeds pixel limit',
       statusCode: 400,
       errorType: 'BadRequest',

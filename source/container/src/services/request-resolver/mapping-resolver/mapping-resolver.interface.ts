@@ -5,12 +5,15 @@ import { Request } from 'express';
 import { PathMapping } from '../../cache/domain/path-mapping-cache';
 import { HeaderMapping } from '../../cache/domain/header-mapping-cache';
 import { ImageProcessingRequest } from '../../../types/image-processing-request';
+import { PathParameters } from '@dit/data-models';
 
 export interface MappingResolutionResult {
   pathMatch?: PathMapping;
   hostMatch?: HeaderMapping;
   selectedMapping: PathMapping | HeaderMapping;
   resolvedBy: 'path' | 'host';
+  /** Values captured by regex segments of the matched path pattern (empty otherwise) */
+  pathParameters?: PathParameters;
 }
 
 export interface IMappingResolver {

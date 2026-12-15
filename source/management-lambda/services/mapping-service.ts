@@ -9,15 +9,29 @@ import {
   validateMapping,
   validateMappingCreate,
   validateMappingUpdate,
+  findMissingParameters,
 } from "../../data-models";
 import { BadRequestError, normalizeHostPattern, normalizeName, normalizePathPattern } from "../common";
-import { MappingDAO } from "../dao";
+import { MappingDAO, TransformationPolicyDAO } from "../dao";
 import { DBEntityType, DBMapping, KeyRecord } from "../interfaces";
 import { BaseService, UniqueKey } from "./base-service";
 
 export class MappingService extends BaseService<DBMapping, Mapping> {
+  /** Loads a policy's JSON, or null when it does not exist. Replaceable in tests. */
+  loadPolicyJSON: (policyId: string) => Promise<unknown | null>;
+
   constructor(tableName?: string, ddbDocClient?: DynamoDBDocumentClient) {
     super(new MappingDAO(tableName, ddbDocClient));
+    const policyDAO = new TransformationPolicyDAO(tableName, ddbDocClient);
+    this.loadPolicyJSON = async (policyId) => {
+      const policy = await policyDAO.get(policyId);
+      return policy ? JSON.parse(policy.Data.policyJSON as string) : null;
+    };
+  }
+
+  async create(createRequest: unknown): Promise<Mapping> {
+    await this.assertPolicyParametersProvided(this.validateCreateRequest(createRequest));
+    return super.create(createRequest);
   }
 
   async update(id: unknown, updateRequest: unknown): Promise<Mapping> {
@@ -31,9 +45,26 @@ export class MappingService extends BaseService<DBMapping, Mapping> {
       throw new BadRequestError(result.error.issues[0].message);
     }
 
+    await this.assertPolicyParametersProvided(entity);
     await this.assertUnique(entity, existing);
     await this.saveEntity(entity);
     return entity;
+  }
+
+  /** The mapping's path pattern must provide every path parameter its policy references. */
+  private async assertPolicyParametersProvided(mapping: { pathPattern?: string; policyId?: string }): Promise<void> {
+    if (!mapping.policyId) return;
+    const policyJSON = await this.loadPolicyJSON(mapping.policyId);
+    if (policyJSON === null) return; // a missing policy is reported by the mapping DAO's existence check
+    const missing = findMissingParameters(mapping.pathPattern, policyJSON);
+    if (missing.length > 0) {
+      const names = missing.map((name) => `{${name}}`).join(", ");
+      throw new BadRequestError(
+        mapping.pathPattern
+          ? `The selected policy uses the path parameters ${names}, which the path pattern does not provide`
+          : `The selected policy uses the path parameters ${names}; it can only be used with a path pattern that captures them`
+      );
+    }
   }
 
   protected getUniqueKeys(mapping: Mapping): UniqueKey[] {
