@@ -200,9 +200,11 @@ export class EditApplicator {
     let overlayImage = sharp(buffer);
     
     if (wRatio || hRatio) {
-      const width = wRatio ? Math.round(baseWidth * wRatio) : undefined;
-      const height = hRatio ? Math.round(baseHeight * hRatio) : undefined;
-      overlayImage = overlayImage.resize(width, height, { fit: 'fill' });
+      const width = wRatio ? Math.max(1, Math.round(baseWidth * wRatio)) : undefined;
+      const height = hRatio ? Math.max(1, Math.round(baseHeight * hRatio)) : undefined;
+      // 'inside' keeps the watermark's aspect ratio: with one dimension the other follows proportionally,
+      // with both they are a bounding box the watermark is fitted into.
+      overlayImage = overlayImage.resize(width, height, { fit: 'inside' });
     }
     
     const alphaValue = alpha ?? 0;

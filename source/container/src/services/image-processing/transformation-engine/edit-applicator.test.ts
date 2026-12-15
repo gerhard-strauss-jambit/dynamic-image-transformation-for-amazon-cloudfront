@@ -400,9 +400,13 @@ describe('EditApplicator', () => {
   // Runs the real Sharp pipeline and finds the red overlay in the rendered output.
   describe('watermark placement', () => {
     let redOverlay: Buffer;
+    let wideRedOverlay: Buffer;
+    const red = (width: number, height: number) =>
+      sharp({ create: { width, height, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 1 } } }).png().toBuffer();
 
     beforeAll(async () => {
-      redOverlay = await sharp({ create: { width: 50, height: 50, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 1 } } }).png().toBuffer();
+      redOverlay = await red(50, 50);
+      wideRedOverlay = await red(100, 50);
     });
 
     beforeEach(() => {
@@ -443,13 +447,15 @@ describe('EditApplicator', () => {
     it('measures percentage offsets and size ratios against the resized output', async () => {
       const out = await render(3000, 2000, { ...watermark(['10p', '20p', 0, 0.01, 0.01]), resize: { width: 980, fit: 'cover' } });
 
-      expect(out).toMatchObject({ width: 980, height: 653, x: 98, y: 130, w: 10, h: 7 });
+      // box 10x7, the square overlay fits as 7x7
+      expect(out).toMatchObject({ width: 980, height: 653, x: 98, y: 130, w: 7, h: 7 });
     });
 
     it('places negative offsets from the bottom-right edge of the resized output', async () => {
       const out = await render(3000, 2000, { ...watermark([-10, -10, 0, 0.02, 0.02]), resize: { width: 980 } });
 
-      expect(out).toMatchObject({ width: 980, height: 653, w: 20, h: 13 });
+      // box 20x13, the square overlay fits as 13x13
+      expect(out).toMatchObject({ width: 980, height: 653, w: 13, h: 13 });
       expect(out.x + out.w).toBe(980 - 10);
       expect(out.y + out.h).toBe(653 - 10);
     });
@@ -461,7 +467,36 @@ describe('EditApplicator', () => {
         resize: { width: 400 },
       });
 
-      expect(out).toMatchObject({ width: 400, height: 200, x: 200, y: 100, w: 40, h: 20 });
+      // box 40x20, the square overlay fits as 20x20
+      expect(out).toMatchObject({ width: 400, height: 200, x: 200, y: 100, w: 20, h: 20 });
+    });
+
+    describe('keeps the watermark aspect ratio', () => {
+      it('scales the height along with widthRatio alone', async () => {
+        const out = await render(1000, 500, watermark([0, 0, 0, 0.1, null]));
+
+        expect(out).toMatchObject({ w: 100, h: 100 });
+      });
+
+      it('scales the width along with heightRatio alone', async () => {
+        const out = await render(1000, 500, watermark([0, 0, 0, null, 0.2]));
+
+        expect(out).toMatchObject({ w: 100, h: 100 });
+      });
+
+      it('fits a square watermark into a wide box from both ratios', async () => {
+        const out = await render(1000, 500, watermark([0, 0, 0, 0.2, 0.1]));
+
+        expect(out).toMatchObject({ w: 50, h: 50 });
+      });
+
+      it('fits a wide watermark into a tall box from both ratios', async () => {
+        mockOriginFetcher.fetchImage.mockResolvedValue({ buffer: wideRedOverlay, metadata: { size: wideRedOverlay.length, format: 'png' } });
+
+        const out = await render(1000, 500, watermark([0, 0, 0, 0.1, 0.2]));
+
+        expect(out).toMatchObject({ w: 100, h: 50 });
+      });
     });
   });
 });
